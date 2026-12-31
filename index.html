@@ -1,0 +1,272 @@
+<!DOCTYPE html>
+<html lang="ja">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>ブラインドテイスティング・タイマー</title>
+<meta name="claude:search" content="テイスティング練習用のカウントダウンタイマー。1〜30分を選んで開始すると、選んだ間隔で経過時間と秒読みを日本語音声で知らせ、最後に「終了です」と読み上げる。円形のプログレスバーの中の大きな数字と、4つの操作ボタンを持つ画面。">
+<meta name="theme-color" content="#ffffff">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-status-bar-style" content="default">
+<meta name="apple-mobile-web-app-title" content="テイスティング">
+<link rel="manifest" href="manifest.webmanifest">
+<link rel="apple-touch-icon" href="apple-touch-icon.png">
+<style>
+:root{--bg:#ffffff;--panel:#f1f4f9;--line:#c9d3e3;--text:#14233f;--sub:#55627a;--accent:#1f3a6e;--ink:#ffffff;color-scheme:light}
+*{box-sizing:border-box;-webkit-tap-highlight-color:transparent}
+body{margin:0;background:var(--bg);color:var(--text);font-family:-apple-system,"Hiragino Sans",sans-serif;touch-action:manipulation}
+main{max-width:440px;margin:0 auto;padding:calc(env(safe-area-inset-top) + 14px) 16px calc(env(safe-area-inset-bottom) + 20px);display:grid;gap:14px}
+h1{font-size:15px;font-weight:600;margin:0;text-align:center;color:var(--sub);letter-spacing:.04em}
+button,select,input{font:inherit;color:inherit}
+button{border:1px solid var(--line);background:var(--panel);border-radius:12px;min-height:48px;cursor:pointer}
+button:disabled,input:disabled{opacity:.38;cursor:default}
+button:focus-visible,input:focus-visible,select:focus-visible{outline:2px solid var(--accent);outline-offset:2px}
+.clock{text-align:center}
+.ring{position:relative;width:min(72vw,272px);aspect-ratio:1;margin:0 auto}
+.ring svg{width:100%;height:100%;transform:scaleX(-1) rotate(-90deg)}
+.ring circle{fill:none;stroke-width:10}
+.track{stroke:var(--panel)}
+#fill{stroke:var(--accent);stroke-linecap:butt;stroke-dasharray:100}
+.inner{position:absolute;inset:0;display:flex;flex-direction:column;align-items:center;justify-content:center}
+#time{font-size:min(19vw,72px);font-weight:200;font-variant-numeric:tabular-nums;line-height:1.1}
+#status{color:var(--sub);font-size:14px;min-height:1.4em}
+.done #time,.done #status{color:var(--accent)}
+.controls{display:grid;grid-template-columns:1fr 1fr;gap:10px}
+.controls button{min-height:60px;font-size:17px;font-weight:600}
+#play{background:var(--accent);border-color:var(--accent);color:var(--ink)}
+.fields{display:grid;grid-template-columns:1fr 1fr;gap:10px}
+label{display:block;font-size:12px;color:var(--sub);margin-bottom:4px}
+input,select{width:100%;min-height:48px;background:var(--panel);border:1px solid var(--line);border-radius:12px;padding:0 12px;font-size:17px}
+.voice{display:grid;grid-template-columns:1fr auto;gap:8px}
+.voice button{padding:0 18px}
+.note{font-size:12px;color:var(--sub);margin:0;text-align:center}
+</style>
+</head>
+<body>
+<main>
+  <h1>ブラインドテイスティング・タイマー</h1>
+  <section class="clock" id="clock">
+    <div class="ring">
+      <svg viewBox="0 0 120 120" aria-hidden="true">
+        <circle class="track" cx="60" cy="60" r="54"/>
+        <circle id="fill" cx="60" cy="60" r="54" pathLength="100"/>
+      </svg>
+      <div class="inner">
+        <div id="time" role="timer">03:00</div>
+        <div id="status" aria-live="polite">準備完了</div>
+      </div>
+    </div>
+  </section>
+
+  <div class="controls">
+    <button id="play">▶&#xFE0E; 開始</button>
+    <button id="pause">⏸&#xFE0E; 一時停止</button>
+    <button id="stop">■ 終了</button>
+    <button id="reset">↺ リセット</button>
+  </div>
+
+  <div>
+    <label for="min">テイスティング時間</label>
+    <select id="min"></select>
+  </div>
+
+  <div class="fields">
+    <div><label for="cueMin">経過時間のお知らせ</label>
+      <select id="cueMin">
+        <option value="0">なし</option><option value="1">1分ごと</option><option value="2">2分ごと</option><option value="3">3分ごと</option><option value="5">5分ごと</option><option value="10">10分ごと</option>
+      </select></div>
+    <div><label for="cueSec">秒読み（残り1分未満）</label>
+      <select id="cueSec">
+        <option value="0">なし</option><option value="10">10秒ごと</option><option value="20">20秒ごと</option><option value="30">30秒ごと</option>
+      </select></div>
+  </div>
+
+  <div>
+    <label for="voice">音声の人（このiPhoneの日本語音声）</label>
+    <div class="voice">
+      <select id="voice"><option value="">標準の日本語音声</option></select>
+      <button id="test">試聴</button>
+    </div>
+    <p class="note" id="voiceNote">声の一覧を読み込み中です</p>
+  </div>
+
+  <p class="note" id="wake">練習中は画面を開いたままにしてください</p>
+  <p class="note" id="offline"></p>
+</main>
+
+<script>
+const $ = id => document.getElementById(id);
+const store = {
+  get(k){ try { return localStorage.getItem('tt-' + k); } catch { return null; } },
+  set(k, v){ try { localStorage.setItem('tt-' + k, v); } catch {} }
+};
+
+// state: ready | running | paused | stopped | done
+let state = 'ready', total = 0, remaining = 0, endAt = 0, timer = null, lastSec = 0;
+
+/* ---------- 表示 ---------- */
+const LABEL = { ready:'準備完了', running:'カウントダウン中', paused:'一時停止中', stopped:'終了しました', done:'終了です' };
+function render(){
+  const s = Math.ceil(remaining / 1000);
+  const text = String(Math.floor(s / 60)).padStart(2, '0') + ':' + String(s % 60).padStart(2, '0');
+  $('time').textContent = text;
+  const left = total ? remaining / total : 0;
+  $('fill').style.strokeDashoffset = 100 * (1 - left);
+  $('fill').style.visibility = left ? 'visible' : 'hidden';
+  $('status').textContent = LABEL[state];
+  $('clock').classList.toggle('done', state === 'done');
+  $('play').disabled = busy();
+  $('pause').disabled = !busy();
+  $('pause').textContent = state === 'paused' ? '▶\uFE0E 再開' : '⏸\uFE0E 一時停止';
+  $('stop').disabled = !busy();
+  $('min').disabled = $('cueMin').disabled = $('cueSec').disabled = busy();
+}
+
+/* ---------- お知らせ ---------- */
+// 残り s 秒になったときに読み上げる言葉（なければ空）
+function cue(s){
+  const m = Number($('cueMin').value), sec = Number($('cueSec').value);
+  if (s >= 60) {
+    const passed = total / 1000 - s;
+    return m && passed > 0 && passed % (m * 60) === 0 ? `${passed / 60}分経過です` : '';
+  }
+  return sec && s % sec === 0 ? `あと${s}秒です` : '';
+}
+
+/* ---------- タイマー ---------- */
+// 終了時刻との差で計算するので、処理が遅れてもずれない
+function tick(){
+  if (state !== 'running') return;
+  remaining = Math.max(0, endAt - Date.now());
+  if (remaining === 0) return finish();
+  render();
+  const s = Math.ceil(remaining / 1000);
+  if (s === lastSec) return;
+  lastSec = s;
+  const words = cue(s);
+  if (words) speak(words);
+}
+function halt(next){
+  clearInterval(timer);
+  state = next;
+  if (next !== 'paused') releaseWake();
+}
+function play(){
+  if (state === 'running') return;
+  if (state !== 'paused') { remaining = total; lastSec = total / 1000; speak('始めてください'); }
+  endAt = Date.now() + remaining;
+  state = 'running';
+  timer = setInterval(tick, 100);
+  requestWake();
+  render();
+}
+function pause(){
+  if (state !== 'running') return;
+  remaining = Math.max(0, endAt - Date.now());
+  if (remaining === 0) return finish();
+  halt('paused'); render();
+}
+function stop(){ halt('stopped'); remaining = 0; cancelSpeech(); render(); }
+function reset(){ halt('ready'); remaining = total; cancelSpeech(); render(); }
+function finish(){ halt('done'); remaining = 0; render(); speak('終了です'); }
+
+function setTime(){
+  const m = Number($('min').value);
+  total = m * 60000;
+  store.set('min2', m);
+  reset();
+}
+
+/* ---------- 音声 ---------- */
+const synth = window.speechSynthesis;
+let voices = [];
+function loadVoices(){
+  const all = synth ? synth.getVoices().filter(v => /^ja([-_]|$)/i.test(v.lang)) : [];
+  if (!all.length) return;
+  voices = [...new Map(all.map(v => [v.voiceURI, v])).values()];
+  // iPhoneの声：Kyokoなどの自然な声を先に、合成音らしい声（eloquence）は後ろに
+  const robotic = v => /eloquence/i.test(v.voiceURI);
+  const rank = v => { const i = ['kyoko', 'o-?ren', 'hattori'].findIndex(n => new RegExp(n, 'i').test(v.name + v.voiceURI)); return i < 0 ? 9 : i; };
+  // 同じ名前の声が複数あるときは、Kyoko 1、Kyoko 2 のように番号を付ける
+  const count = {}, used = {};
+  voices.forEach(v => count[v.name] = (count[v.name] || 0) + 1);
+  const label = v => count[v.name] > 1 ? `${v.name} ${used[v.name] = (used[v.name] || 0) + 1}` : v.name;
+  const group = (title, list) => {
+    if (!list.length) return [];
+    const g = document.createElement('optgroup');
+    g.label = title;
+    g.append(...list.sort((a, b) => rank(a) - rank(b)).map(v => new Option(label(v), v.voiceURI)));
+    return [g];
+  };
+  const saved = store.get('voice');
+  $('voice').replaceChildren(new Option('標準の日本語音声', ''),
+    ...group('自然な声', voices.filter(v => !robotic(v))),
+    ...group('機械的な声', voices.filter(robotic)));
+  if (voices.some(v => v.voiceURI === saved)) $('voice').value = saved;
+  $('voiceNote').textContent = `${voices.length}種類の声から選べます`;
+}
+function speak(text){
+  if (!synth) return;
+  if (synth.speaking || synth.pending) synth.cancel();
+  const u = new SpeechSynthesisUtterance(text);
+  u.lang = 'ja-JP';
+  const v = voices.find(v => v.voiceURI === $('voice').value);
+  if (v) u.voice = v;
+  synth.speak(u);
+}
+function cancelSpeech(){ if (synth && synth.speaking) synth.cancel(); }
+/* ---------- 画面を点灯したままにする ---------- */
+let lock = null, pending = false;
+const busy = () => state === 'running' || state === 'paused';
+async function requestWake(){
+  if (lock || pending) return;
+  if (!navigator.wakeLock) { $('wake').textContent = 'この環境では画面が自動で消えることがあります'; return; }
+  pending = true;
+  try {
+    const l = await navigator.wakeLock.request('screen');
+    if (!busy()) { l.release(); return; }
+    lock = l;
+    $('wake').textContent = '画面の常時点灯：オン';
+    l.addEventListener('release', () => {
+      if (lock === l) lock = null;
+      $('wake').textContent = '練習中は画面を開いたままにしてください';
+    });
+  } catch {
+    $('wake').textContent = '常時点灯にできません。低電力モードを確認してください';
+  } finally { pending = false; }
+}
+function releaseWake(){ if (lock) { lock.release().catch(() => {}); lock = null; } }
+document.addEventListener('visibilitychange', () => {
+  if (document.visibilityState === 'visible' && busy()) { requestWake(); tick(); }
+});
+
+/* ---------- 操作 ---------- */
+$('play').onclick = play;
+$('pause').onclick = () => state === 'paused' ? play() : pause();
+$('stop').onclick = stop;
+$('reset').onclick = reset;
+$('min').onchange = setTime;
+for (const id of ['cueMin', 'cueSec']) $(id).onchange = () => store.set(id === 'cueSec' ? 'cueSec2' : id, $(id).value);
+$('voice').onchange = () => { store.set('voice', $('voice').value); if (!busy()) speak('始めてください'); };
+$('test').onclick = () => speak('始めてください');
+
+for (let m = 1; m <= 30; m++) $('min').add(new Option(m + '分', m));
+$('min').value = Math.min(30, Math.max(1, Math.round(Number(store.get('min2')) || 3)));
+$('cueMin').value = store.get('cueMin') ?? '1';
+$('cueSec').value = store.get('cueSec2') ?? '30';
+setTime();
+loadVoices();
+if (synth) synth.addEventListener?.('voiceschanged', loadVoices);
+[300, 1000, 3000].forEach(ms => setTimeout(loadVoices, ms));
+setTimeout(() => { if (!voices.length) $('voiceNote').textContent = 'iPhoneのSafariで開くと、声の一覧が表示されます'; }, 3500);
+
+/* ---------- オフライン対応 ---------- */
+if ('serviceWorker' in navigator && window.top === window) {
+  navigator.serviceWorker.register('sw.js')
+    .then(() => navigator.serviceWorker.ready)
+    .then(() => { $('offline').textContent = 'オフラインで使えます'; })
+    .catch(() => {});
+}
+</script>
+</body>
+</html>
