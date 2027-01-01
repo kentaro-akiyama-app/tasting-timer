@@ -16,28 +16,38 @@
 *{box-sizing:border-box;-webkit-tap-highlight-color:transparent}
 body{margin:0;background:var(--bg);color:var(--text);font-family:-apple-system,"Hiragino Sans",sans-serif;touch-action:manipulation}
 main{max-width:440px;margin:0 auto;padding:calc(env(safe-area-inset-top) + 14px) 16px calc(env(safe-area-inset-bottom) + 20px);display:grid;gap:14px}
-h1{font-size:15px;font-weight:600;margin:0;text-align:center;color:var(--sub);letter-spacing:.04em}
+h1{font-size:18px;font-weight:600;margin:0;text-align:center;color:var(--sub);letter-spacing:0}
 button,select,input{font:inherit;color:inherit}
 button{border:1px solid var(--line);background:var(--panel);border-radius:12px;min-height:48px;cursor:pointer}
-button:disabled,input:disabled{opacity:.38;cursor:default}
-button:focus-visible,input:focus-visible,select:focus-visible{outline:2px solid var(--accent);outline-offset:2px}
+button:disabled{opacity:.38;cursor:default}
+button:focus-visible{outline:2px solid var(--accent);outline-offset:2px}
 .clock{text-align:center}
-.ring{position:relative;width:min(72vw,272px);aspect-ratio:1;margin:0 auto}
+.ring{position:relative;width:min(78vw,300px);aspect-ratio:1;margin:0 auto}
 .ring svg{width:100%;height:100%;transform:scaleX(-1) rotate(-90deg)}
 .ring circle{fill:none;stroke-width:10}
 .track{stroke:var(--panel)}
 #fill{stroke:var(--accent);stroke-linecap:butt;stroke-dasharray:100}
 .inner{position:absolute;inset:0;display:flex;flex-direction:column;align-items:center;justify-content:center}
-#time{font-size:min(19vw,72px);font-weight:200;font-variant-numeric:tabular-nums;line-height:1.1}
-#status{color:var(--sub);font-size:14px;min-height:1.4em}
+#time{font-size:min(21vw,80px);font-weight:200;font-variant-numeric:tabular-nums;line-height:1.1}
+#status{color:var(--sub);font-size:17px;min-height:1.4em}
 .done #time,.done #status{color:var(--accent)}
 .controls{display:grid;grid-template-columns:1fr 1fr;gap:10px}
-.controls button{min-height:60px;font-size:17px;font-weight:600}
+.controls button{min-height:64px;font-size:20px;font-weight:600}
 #play{background:var(--accent);border-color:var(--accent);color:var(--ink)}
 .fields{display:grid;grid-template-columns:1fr 1fr;gap:10px}
-label{display:block;font-size:12px;color:var(--sub);margin-bottom:4px}
-input,select{width:100%;min-height:48px;background:var(--panel);border:1px solid var(--line);border-radius:12px;padding:0 12px;font-size:20px}
-.note{font-size:12px;color:var(--sub);margin:0;text-align:center}
+label{display:block;font-size:15px;color:var(--sub);margin-bottom:4px}
+select{display:none}
+.pick{display:flex;justify-content:space-between;align-items:center;width:100%;min-height:56px;padding:0 14px;font-size:23px;text-align:left}
+.pick::after{content:"";width:8px;height:8px;border:solid var(--sub);border-width:0 2px 2px 0;transform:rotate(45deg);margin:-4px 2px 0 6px;flex:none}
+dialog{width:min(92vw,400px);max-height:80vh;overflow:auto;padding:14px;border:1px solid var(--line);border-radius:16px;background:var(--bg);color:var(--text)}
+dialog::backdrop{background:rgba(20,35,63,.45)}
+#sheetTitle{margin:0 0 10px;font-size:18px;text-align:center}
+#sheetList{display:grid;gap:8px}
+#sheetList.many{grid-template-columns:repeat(4,1fr)}
+#sheetList button{min-height:56px;font-size:23px;padding:0}
+#sheetList button[aria-current]{background:var(--accent);border-color:var(--accent);color:var(--ink)}
+#sheetClose{width:100%;margin-top:12px;font-size:20px;position:sticky;bottom:0;box-shadow:0 0 0 8px var(--bg)}
+.note{font-size:15px;color:var(--sub);margin:0;text-align:center}
 </style>
 </head>
 <body>
@@ -79,9 +89,14 @@ input,select{width:100%;min-height:48px;background:var(--panel);border:1px solid
       </select></div>
   </div>
 
-  <p class="note" id="wake">練習中は画面を開いたままにしてください</p>
-  <p class="note" id="offline"></p>
+  <p class="note" id="wake" hidden></p>
 </main>
+
+<dialog id="sheet" aria-labelledby="sheetTitle">
+  <p id="sheetTitle"></p>
+  <div id="sheetList"></div>
+  <button id="sheetClose">閉じる</button>
+</dialog>
 
 <script>
 const $ = id => document.getElementById(id);
@@ -109,7 +124,10 @@ function render(){
   $('pause').disabled = !busy();
   $('pause').textContent = state === 'paused' ? '▶\uFE0E 再開' : '⏸\uFE0E 一時停止';
   $('stop').disabled = !busy();
-  $('min').disabled = $('cueMin').disabled = $('cueSec').disabled = busy();
+  for (const { select, button } of pickers) {
+    button.textContent = select.selectedOptions[0]?.text ?? '';
+    button.disabled = busy();
+  }
 }
 
 /* ---------- お知らせ ---------- */
@@ -133,13 +151,13 @@ function tick(){
   const s = Math.ceil(remaining / 1000);
   if (s === lastSec) return;
   lastSec = s;
+  save();
   const words = cue(s);
   if (words) speak(words);
 }
 function halt(next){
   clearInterval(timer);
   state = next;
-  if (next !== 'paused') releaseWake();
 }
 function play(){
   if (state === 'running') return;
@@ -147,18 +165,18 @@ function play(){
   endAt = Date.now() + remaining;
   state = 'running';
   timer = setInterval(tick, 100);
-  requestWake();
   render();
+  save();
 }
 function pause(){
   if (state !== 'running') return;
   remaining = Math.max(0, endAt - Date.now());
   if (remaining === 0) return finish();
-  halt('paused'); render();
+  halt('paused'); render(); save();
 }
-function stop(){ halt('stopped'); remaining = 0; cancelSpeech(); render(); }
-function reset(){ halt('ready'); remaining = total; cancelSpeech(); render(); }
-function finish(){ halt('done'); remaining = 0; render(); speak('終了です'); }
+function stop(){ halt('stopped'); remaining = 0; cancelSpeech(); render(); save(); }
+function reset(){ halt('ready'); remaining = total; cancelSpeech(); render(); save(); }
+function finish(){ halt('done'); remaining = 0; render(); save(); speak('終了です'); }
 
 function setTime(){
   const m = Number($('min').value);
@@ -177,30 +195,82 @@ function speak(text){
   synth.speak(u);
 }
 function cancelSpeech(){ if (synth && synth.speaking) synth.cancel(); }
-/* ---------- 画面を点灯したままにする ---------- */
+/* ---------- 画面のスリープ防止 ---------- */
+// アプリを表示している間はずっと有効にする。外れたら取り直す
 let lock = null, pending = false;
 const busy = () => state === 'running' || state === 'paused';
+function warn(text){ $('wake').textContent = text; $('wake').hidden = !text; }
 async function requestWake(){
-  if (lock || pending) return;
-  if (!navigator.wakeLock) { $('wake').textContent = 'この環境では画面が自動で消えることがあります'; return; }
+  if (lock || pending || document.visibilityState !== 'visible') return;
+  if (!navigator.wakeLock) return warn('この端末では画面が自動で消えることがあります');
   pending = true;
   try {
     const l = await navigator.wakeLock.request('screen');
-    if (!busy()) { l.release(); return; }
     lock = l;
-    $('wake').textContent = '画面の常時点灯：オン';
-    l.addEventListener('release', () => {
-      if (lock === l) lock = null;
-      $('wake').textContent = '練習中は画面を開いたままにしてください';
-    });
+    warn('');
+    l.addEventListener('release', () => { if (lock === l) lock = null; });
   } catch {
-    $('wake').textContent = '常時点灯にできません。低電力モードを確認してください';
+    // 失敗しても何も表示せず、次のタップで取り直す
   } finally { pending = false; }
 }
-function releaseWake(){ if (lock) { lock.release().catch(() => {}); lock = null; } }
-document.addEventListener('visibilitychange', () => {
-  if (document.visibilityState === 'visible' && busy()) { requestWake(); tick(); }
+document.addEventListener('click', requestWake);
+document.addEventListener('touchend', requestWake, { passive: true });
+
+/* ---------- アプリを切り替えても時間がずれないようにする ---------- */
+// 終了時刻を保存しておき、アプリが読み込み直されても続きから表示する
+function save(){ store.set('run', JSON.stringify({ state, total, remaining, endAt, lastSec, at: Date.now() })); }
+function restore(r){
+  if (!r || (r.state !== 'running' && r.state !== 'paused') || r.total !== total) return;
+  // 古すぎる記録（終了から10分、一時停止から1時間）は使わない
+  if (r.state === 'running' ? Date.now() - r.endAt > 600000 : Date.now() - r.at > 3600000) return;
+  ({ state, remaining, endAt, lastSec } = r);
+  if (state === 'running') { timer = setInterval(tick, 100); tick(); }
+  render();
+  // 読み込み直した後は、一度タップするまで声が出せないため
+  document.addEventListener('click', () => { if (synth && !synth.speaking) { const u = new SpeechSynthesisUtterance(' '); u.volume = 0; synth.speak(u); } }, { once: true, capture: true });
+}
+function comeBack(){
+  if (document.visibilityState !== 'visible') return;
+  requestWake();
+  synth?.resume();
+  tick();
+}
+document.addEventListener('visibilitychange', () => document.visibilityState === 'visible' ? comeBack() : save());
+window.addEventListener('pageshow', comeBack);
+window.addEventListener('focus', comeBack);
+window.addEventListener('pagehide', save);
+
+/* ---------- 大きな文字の選択一覧 ---------- */
+const pickers = ['min', 'cueMin', 'cueSec'].map(id => {
+  const select = $(id), label = document.querySelector(`label[for="${id}"]`);
+  const button = document.createElement('button');
+  button.className = 'pick';
+  button.id = id + 'Pick';
+  button.setAttribute('aria-haspopup', 'dialog');
+  label.htmlFor = button.id;
+  select.after(button);
+  button.onclick = () => {
+    $('sheetTitle').textContent = label.textContent;
+    $('sheetList').classList.toggle('many', select.options.length > 12);
+    $('sheetList').replaceChildren(...[...select.options].map(o => {
+      const b = document.createElement('button');
+      b.textContent = o.text;
+      if (o.selected) b.setAttribute('aria-current', 'true');
+      b.onclick = () => {
+        select.value = o.value;
+        select.dispatchEvent(new Event('change'));
+        render();
+        $('sheet').close();
+      };
+      return b;
+    }));
+    $('sheet').showModal();
+    $('sheetList').querySelector('[aria-current]')?.focus();
+  };
+  return { select, button, name: () => label.textContent };
 });
+$('sheetClose').onclick = () => $('sheet').close();
+$('sheet').onclick = e => { if (e.target === $('sheet')) $('sheet').close(); };  // 外側のタップでも閉じる
 
 /* ---------- 操作 ---------- */
 $('play').onclick = play;
@@ -213,13 +283,15 @@ for (let m = 1; m <= 30; m++) $('min').add(new Option(m + '分', m));
 $('min').value = Math.min(30, Math.max(1, Math.round(Number(store.get('min2')) || 3)));
 $('cueMin').value = store.get('cueMin') ?? '1';
 $('cueSec').value = store.get('cueSec2') ?? '30';
+let saved = null;
+try { saved = JSON.parse(store.get('run')); } catch {}
 setTime();
+restore(saved);
+requestWake();
 
 /* ---------- オフライン対応 ---------- */
 if ('serviceWorker' in navigator && window.top === window) {
   navigator.serviceWorker.register('sw.js')
-    .then(() => navigator.serviceWorker.ready)
-    .then(() => { $('offline').textContent = 'オフラインで使えます'; })
     .catch(() => {});
 }
 </script>
