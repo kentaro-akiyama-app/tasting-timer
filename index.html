@@ -36,9 +36,7 @@ button:focus-visible,input:focus-visible,select:focus-visible{outline:2px solid 
 #play{background:var(--accent);border-color:var(--accent);color:var(--ink)}
 .fields{display:grid;grid-template-columns:1fr 1fr;gap:10px}
 label{display:block;font-size:12px;color:var(--sub);margin-bottom:4px}
-input,select{width:100%;min-height:48px;background:var(--panel);border:1px solid var(--line);border-radius:12px;padding:0 12px;font-size:17px}
-.voice{display:grid;grid-template-columns:1fr auto;gap:8px}
-.voice button{padding:0 18px}
+input,select{width:100%;min-height:48px;background:var(--panel);border:1px solid var(--line);border-radius:12px;padding:0 12px;font-size:20px}
 .note{font-size:12px;color:var(--sub);margin:0;text-align:center}
 </style>
 </head>
@@ -81,15 +79,6 @@ input,select{width:100%;min-height:48px;background:var(--panel);border:1px solid
       </select></div>
   </div>
 
-  <div>
-    <label for="voice">音声の人（このiPhoneの日本語音声）</label>
-    <div class="voice">
-      <select id="voice"><option value="">標準の日本語音声</option></select>
-      <button id="test">試聴</button>
-    </div>
-    <p class="note" id="voiceNote">声の一覧を読み込み中です</p>
-  </div>
-
   <p class="note" id="wake">練習中は画面を開いたままにしてください</p>
   <p class="note" id="offline"></p>
 </main>
@@ -112,6 +101,7 @@ function render(){
   $('time').textContent = text;
   const left = total ? remaining / total : 0;
   $('fill').style.strokeDashoffset = 100 * (1 - left);
+  $('fill').style.strokeDasharray = left === 1 ? 'none' : '100';  // 満タンのときは継ぎ目を出さない
   $('fill').style.visibility = left ? 'visible' : 'hidden';
   $('status').textContent = LABEL[state];
   $('clock').classList.toggle('done', state === 'done');
@@ -179,39 +169,11 @@ function setTime(){
 
 /* ---------- 音声 ---------- */
 const synth = window.speechSynthesis;
-let voices = [];
-function loadVoices(){
-  const all = synth ? synth.getVoices().filter(v => /^ja([-_]|$)/i.test(v.lang)) : [];
-  if (!all.length) return;
-  voices = [...new Map(all.map(v => [v.voiceURI, v])).values()];
-  // iPhoneの声：Kyokoなどの自然な声を先に、合成音らしい声（eloquence）は後ろに
-  const robotic = v => /eloquence/i.test(v.voiceURI);
-  const rank = v => { const i = ['kyoko', 'o-?ren', 'hattori'].findIndex(n => new RegExp(n, 'i').test(v.name + v.voiceURI)); return i < 0 ? 9 : i; };
-  // 同じ名前の声が複数あるときは、Kyoko 1、Kyoko 2 のように番号を付ける
-  const count = {}, used = {};
-  voices.forEach(v => count[v.name] = (count[v.name] || 0) + 1);
-  const label = v => count[v.name] > 1 ? `${v.name} ${used[v.name] = (used[v.name] || 0) + 1}` : v.name;
-  const group = (title, list) => {
-    if (!list.length) return [];
-    const g = document.createElement('optgroup');
-    g.label = title;
-    g.append(...list.sort((a, b) => rank(a) - rank(b)).map(v => new Option(label(v), v.voiceURI)));
-    return [g];
-  };
-  const saved = store.get('voice');
-  $('voice').replaceChildren(new Option('標準の日本語音声', ''),
-    ...group('自然な声', voices.filter(v => !robotic(v))),
-    ...group('機械的な声', voices.filter(robotic)));
-  if (voices.some(v => v.voiceURI === saved)) $('voice').value = saved;
-  $('voiceNote').textContent = `${voices.length}種類の声から選べます`;
-}
 function speak(text){
   if (!synth) return;
   if (synth.speaking || synth.pending) synth.cancel();
   const u = new SpeechSynthesisUtterance(text);
   u.lang = 'ja-JP';
-  const v = voices.find(v => v.voiceURI === $('voice').value);
-  if (v) u.voice = v;
   synth.speak(u);
 }
 function cancelSpeech(){ if (synth && synth.speaking) synth.cancel(); }
@@ -247,18 +209,11 @@ $('stop').onclick = stop;
 $('reset').onclick = reset;
 $('min').onchange = setTime;
 for (const id of ['cueMin', 'cueSec']) $(id).onchange = () => store.set(id === 'cueSec' ? 'cueSec2' : id, $(id).value);
-$('voice').onchange = () => { store.set('voice', $('voice').value); if (!busy()) speak('始めてください'); };
-$('test').onclick = () => speak('始めてください');
-
 for (let m = 1; m <= 30; m++) $('min').add(new Option(m + '分', m));
 $('min').value = Math.min(30, Math.max(1, Math.round(Number(store.get('min2')) || 3)));
 $('cueMin').value = store.get('cueMin') ?? '1';
 $('cueSec').value = store.get('cueSec2') ?? '30';
 setTime();
-loadVoices();
-if (synth) synth.addEventListener?.('voiceschanged', loadVoices);
-[300, 1000, 3000].forEach(ms => setTimeout(loadVoices, ms));
-setTimeout(() => { if (!voices.length) $('voiceNote').textContent = 'iPhoneのSafariで開くと、声の一覧が表示されます'; }, 3500);
 
 /* ---------- オフライン対応 ---------- */
 if ('serviceWorker' in navigator && window.top === window) {
