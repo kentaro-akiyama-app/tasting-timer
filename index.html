@@ -22,9 +22,9 @@ button{border:1px solid var(--line);background:var(--panel);border-radius:12px;m
 button:disabled{opacity:.38;cursor:default}
 button:focus-visible{outline:2px solid var(--accent);outline-offset:2px}
 .clock{text-align:center}
-.ring{position:relative;width:min(78vw,300px);aspect-ratio:1;margin:0 auto}
+.ring{position:relative;width:min(82vw,316px);aspect-ratio:1;margin:0 auto}
 .ring svg{width:100%;height:100%;transform:scaleX(-1) rotate(-90deg)}
-.ring circle{fill:none;stroke-width:10}
+.ring circle{fill:none;stroke-width:13}
 .track{stroke:var(--panel)}
 #fill{stroke:var(--accent);stroke-linecap:butt;stroke-dasharray:100}
 .inner{position:absolute;inset:0;display:flex;flex-direction:column;align-items:center;justify-content:center}
@@ -56,8 +56,8 @@ dialog::backdrop{background:rgba(20,35,63,.45)}
   <section class="clock" id="clock">
     <div class="ring">
       <svg viewBox="0 0 120 120" aria-hidden="true">
-        <circle class="track" cx="60" cy="60" r="54"/>
-        <circle id="fill" cx="60" cy="60" r="54" pathLength="100"/>
+        <circle class="track" cx="60" cy="60" r="53.5"/>
+        <circle id="fill" cx="60" cy="60" r="53.5" pathLength="100"/>
       </svg>
       <div class="inner">
         <div id="time" role="timer">03:00</div>
