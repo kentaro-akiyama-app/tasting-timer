@@ -26,7 +26,7 @@ button:focus-visible{outline:2px solid var(--accent);outline-offset:2px}
 .ring svg{width:100%;height:100%;transform:scaleX(-1) rotate(-90deg)}
 .ring circle{fill:none;stroke-width:13}
 .track{stroke:var(--panel)}
-#fill{stroke:var(--accent);stroke-linecap:butt;stroke-dasharray:100}
+#fill{stroke:var(--accent);stroke-linecap:butt}
 .inner{position:absolute;inset:0;display:flex;flex-direction:column;align-items:center;justify-content:center}
 #time{font-size:min(21vw,80px);font-weight:200;font-variant-numeric:tabular-nums;line-height:1.1}
 #status{color:var(--sub);font-size:17px;min-height:1.4em}
@@ -57,7 +57,7 @@ dialog::backdrop{background:rgba(20,35,63,.45)}
     <div class="ring">
       <svg viewBox="0 0 120 120" aria-hidden="true">
         <circle class="track" cx="60" cy="60" r="53.5"/>
-        <circle id="fill" cx="60" cy="60" r="53.5" pathLength="100"/>
+        <circle id="fill" cx="60" cy="60" r="53.5"/>
       </svg>
       <div class="inner">
         <div id="time" role="timer">03:00</div>
@@ -114,10 +114,7 @@ function render(){
   const s = Math.ceil(remaining / 1000);
   const text = String(Math.floor(s / 60)).padStart(2, '0') + ':' + String(s % 60).padStart(2, '0');
   $('time').textContent = text;
-  const left = total ? remaining / total : 0;
-  $('fill').style.strokeDashoffset = 100 * (1 - left);
-  $('fill').style.strokeDasharray = left === 1 ? 'none' : '100';  // 満タンのときは継ぎ目を出さない
-  $('fill').style.visibility = left ? 'visible' : 'hidden';
+  if (state !== 'running') drawRing(total ? remaining / total : 0);  // 動作中は animate() が描く
   $('status').textContent = LABEL[state];
   $('clock').classList.toggle('done', state === 'done');
   $('play').disabled = busy();
@@ -128,6 +125,23 @@ function render(){
     button.textContent = select.selectedOptions[0]?.text ?? '';
     button.disabled = busy();
   }
+}
+
+/* ---------- 円のバー ---------- */
+const RING = 2 * Math.PI * 53.5;  // 円周（半径は circle の r と同じ）
+function drawRing(left){
+  const s = $('fill').style;
+  s.strokeDasharray = left >= 1 ? 'none' : RING;  // 満タンのときは継ぎ目を出さない
+  s.strokeDashoffset = RING * (1 - left);
+  s.visibility = left > 0 ? 'visible' : 'hidden';
+}
+// 画面の描き換えに合わせて毎回描くので、なめらかに動く
+let frame = 0;
+function animate(){
+  cancelAnimationFrame(frame);
+  if (state !== 'running') return;
+  drawRing(Math.max(0, endAt - Date.now()) / total);
+  frame = requestAnimationFrame(animate);
 }
 
 /* ---------- お知らせ ---------- */
@@ -166,6 +180,7 @@ function play(){
   state = 'running';
   timer = setInterval(tick, 100);
   render();
+  animate();
   save();
 }
 function pause(){
@@ -224,7 +239,7 @@ function restore(r){
   // 古すぎる記録（終了から10分、一時停止から1時間）は使わない
   if (r.state === 'running' ? Date.now() - r.endAt > 600000 : Date.now() - r.at > 3600000) return;
   ({ state, remaining, endAt, lastSec } = r);
-  if (state === 'running') { timer = setInterval(tick, 100); tick(); }
+  if (state === 'running') { timer = setInterval(tick, 100); tick(); animate(); }
   render();
   // 読み込み直した後は、一度タップするまで声が出せないため
   document.addEventListener('click', () => { if (synth && !synth.speaking) { const u = new SpeechSynthesisUtterance(' '); u.volume = 0; synth.speak(u); } }, { once: true, capture: true });
