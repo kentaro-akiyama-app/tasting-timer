@@ -4,7 +4,7 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
 <title>ブラインドテイスティング・タイマー</title>
-<meta name="claude:search" content="テイスティング練習用のカウントダウンタイマー。1〜30分を選んで開始すると、選んだ間隔で経過時間と秒読みを日本語音声で知らせ、最後に「終了です」と読み上げる。円形のプログレスバーの中の大きな数字と、4つの操作ボタンを持つ画面。">
+<meta name="claude:search" content="テイスティング練習用のカウントダウンタイマー。1〜30分を選んで開始すると、選んだ間隔や指定した経過時間で経過と秒読みを日本語音声で知らせ、最後に「終了です」と読み上げる。円形のプログレスバーの中の大きな数字と、4つの操作ボタンを持つ画面。">
 <meta name="theme-color" content="#ffffff">
 <meta name="apple-mobile-web-app-capable" content="yes">
 <meta name="apple-mobile-web-app-status-bar-style" content="default">
@@ -44,9 +44,17 @@ dialog::backdrop{background:rgba(20,35,63,.45)}
 #sheetTitle{margin:0 0 10px;font-size:18px;text-align:center}
 #sheetList{display:grid;gap:8px}
 #sheetList.many{grid-template-columns:repeat(4,1fr)}
+#sheetList.two{grid-template-columns:1fr 1fr}
 #sheetList button{min-height:56px;font-size:23px;padding:0}
 #sheetList button[aria-current]{background:var(--accent);border-color:var(--accent);color:var(--ink)}
 #sheetClose{width:100%;margin-top:12px;font-size:20px;position:sticky;bottom:0;box-shadow:0 0 0 8px var(--bg)}
+#customPick{padding-top:8px;padding-bottom:8px;font-size:20px}
+#sheetList.times{grid-template-columns:repeat(6,1fr);gap:6px}
+#sheetList.times button{min-height:48px;font-size:17px;font-variant-numeric:tabular-nums}
+#sheetList button[aria-pressed="true"]{background:var(--accent);border-color:var(--accent);color:var(--ink)}
+#sheetClear{width:100%;margin-top:12px;font-size:17px}
+#test{justify-self:center;position:relative;min-height:0;padding:2px 10px;font-size:12px;line-height:1.6;border-radius:8px;color:var(--sub)}
+#test::after{content:"";position:absolute;inset:-10px -8px}  /* 見た目は小さく、押せる範囲は広め */
 .note{font-size:15px;color:var(--sub);margin:0;text-align:center}
 </style>
 </head>
@@ -81,7 +89,7 @@ dialog::backdrop{background:rgba(20,35,63,.45)}
   <div class="fields">
     <div><label for="cueMin">経過時間のお知らせ</label>
       <select id="cueMin">
-        <option value="0">なし</option><option value="1">1分ごと</option><option value="2">2分ごと</option><option value="3">3分ごと</option><option value="5">5分ごと</option><option value="10">10分ごと</option>
+        <option value="0">なし</option><option value="1">1分ごと</option><option value="2">2分ごと</option><option value="3">3分ごと</option><option value="4">4分ごと</option><option value="5">5分ごと</option><option value="6">6分ごと</option><option value="10">10分ごと</option><option value="custom">その他</option>
       </select></div>
     <div><label for="cueSec">秒読み（残り1分未満）</label>
       <select id="cueSec">
@@ -89,12 +97,20 @@ dialog::backdrop{background:rgba(20,35,63,.45)}
       </select></div>
   </div>
 
+  <div id="custom" hidden>
+    <label for="customPick">読み上げる経過時間（複数選択）</label>
+    <button id="customPick" class="pick" aria-haspopup="dialog"></button>
+  </div>
+
+  <button id="test" aria-label="読み上げテスト">テスト</button>
+
   <p class="note" id="wake" hidden></p>
 </main>
 
 <dialog id="sheet" aria-labelledby="sheetTitle">
   <p id="sheetTitle"></p>
   <div id="sheetList"></div>
+  <button id="sheetClear" hidden>すべて解除</button>
   <button id="sheetClose">閉じる</button>
 </dialog>
 
@@ -109,18 +125,23 @@ const store = {
 let state = 'ready', total = 0, remaining = 0, endAt = 0, timer = null, lastSec = 0;
 
 /* ---------- 表示 ---------- */
-const LABEL = { ready:'準備完了', running:'カウントダウン中', paused:'一時停止中', stopped:'終了しました', done:'終了です' };
+const LABEL = { ready:'準備完了', running:'カウントダウン中', paused:'一時停止中', stopped:'終了', done:'終了' };
 function render(){
+  updateCustom();
   const s = Math.ceil(remaining / 1000);
   const text = String(Math.floor(s / 60)).padStart(2, '0') + ':' + String(s % 60).padStart(2, '0');
   $('time').textContent = text;
   if (state !== 'running') drawRing(total ? remaining / total : 0);  // 動作中は animate() が描く
-  $('status').textContent = LABEL[state];
+  $('status').textContent = testRun ? testRun.label : LABEL[state];
   $('clock').classList.toggle('done', state === 'done');
   $('play').disabled = busy();
   $('pause').disabled = !busy();
   $('pause').textContent = state === 'paused' ? '▶\uFE0E 再開' : '⏸\uFE0E 一時停止';
   $('stop').disabled = !busy();
+  $('custom').hidden = $('cueMin').value !== 'custom';
+  $('customPick').disabled = busy() || customMax() < 10;
+  $('test').disabled = busy();
+  $('test').textContent = testRun ? '停止' : 'テスト';
   for (const { select, button } of pickers) {
     button.textContent = select.selectedOptions[0]?.text ?? '';
     button.disabled = busy();
@@ -147,13 +168,102 @@ function animate(){
 /* ---------- お知らせ ---------- */
 // 残り s 秒になったときに読み上げる言葉（なければ空）
 function cue(s){
-  const m = Number($('cueMin').value), sec = Number($('cueSec').value);
-  if (s >= 60) {
-    const passed = total / 1000 - s;
-    return m && passed > 0 && passed % (m * 60) === 0 ? `${passed / 60}分経過です` : '';
-  }
-  return sec && s % sec === 0 ? `あと${s}秒です` : '';
+  const m = $('cueMin').value, sec = Number($('cueSec').value);
+  // 残り10秒は設定に関係なく必ず読む。秒読みはほかのお知らせより優先する
+  if (s === 10 || (s < 60 && sec && s % sec === 0)) return `あと${s}秒です`;
+  const passed = total / 1000 - s;
+  if (passed <= 0) return '';
+  const hit = m === 'custom' ? custom.includes(passed) : Number(m) > 0 && passed % (m * 60) === 0;
+  return hit ? `${timeText(passed)}経過です` : '';
 }
+
+/* ---------- 「その他」の経過時間 ---------- */
+// 「その他」の経過時間。10秒きざみの一覧から選ぶ（秒読みが始まる前まで）
+let chosen = [], custom = [];
+try { chosen = JSON.parse(store.get('customList')); } catch {}
+if (!Array.isArray(chosen)) {  // 以前の入力欄の内容を引き継ぐ
+  chosen = String(store.get('customText') ?? '').split(/[^0-9]+/).map(Number).filter(n => n >= 10 && n % 10 === 0);
+}
+function customMax(){
+  const first = { 10: 50, 20: 40, 30: 30 }[$('cueSec').value] ?? 10;  // 秒読みが最初に読まれる残り秒数
+  return Math.floor((total / 1000 - first - 1) / 10) * 10;
+}
+const timeText = n => (n >= 60 ? `${Math.floor(n / 60)}分` : '') + (n % 60 ? `${n % 60}秒` : '');
+const clockText = n => `${Math.floor(n / 60)}:${String(n % 60).padStart(2, '0')}`;
+// 今の設定で選べない時間は読まないが、記録は残すので設定を戻すと復活する
+function updateCustom(){
+  const max = customMax();
+  custom = chosen.filter(n => n <= max).sort((a, b) => a - b);
+  $('customPick').textContent = max < 10 ? '選べる時間がありません' : custom.length ? custom.map(clockText).join('、') : '未選択';
+}
+function choose(list){
+  chosen = list;
+  store.set('customList', JSON.stringify(chosen));
+  endTest();
+  render();
+}
+function openTimes(){
+  $('sheetTitle').textContent = '経過時間を選ぶ';
+  $('sheetList').className = 'times';
+  const cells = [document.createElement('span')];  // 1行が1分になるように 0:00 の場所を空ける
+  for (let n = 10; n <= customMax(); n += 10) {
+    const b = document.createElement('button');
+    b.textContent = clockText(n);
+    b.setAttribute('aria-pressed', String(chosen.includes(n)));
+    b.onclick = () => {
+      const on = !chosen.includes(n);
+      b.setAttribute('aria-pressed', String(on));
+      choose(on ? [...chosen, n] : chosen.filter(x => x !== n));
+    };
+    cells.push(b);
+  }
+  $('sheetList').replaceChildren(...cells);
+  $('sheetClear').hidden = false;
+  $('sheetClose').textContent = '決定';
+  $('sheet').showModal();
+}
+$('customPick').onclick = openTimes;
+$('sheetClear').onclick = () => {
+  choose([]);
+  for (const b of $('sheetList').querySelectorAll('button')) b.setAttribute('aria-pressed', 'false');
+};
+
+/* ---------- 読み上げテスト ---------- */
+// 時間の経過を待たず、今の設定で読み上げる言葉を順番に再生する
+let testRun = null;
+function startTest(){
+  const end = total / 1000;
+  const list = [[end, '始めてください']];
+  for (let s = end - 1; s > 0; s--) if (cue(s)) list.push([s, cue(s)]);
+  list.push([0, '終了です']);
+  const run = testRun = { label: '' };
+  const next = i => {
+    if (testRun !== run) return;
+    if (i === list.length) return endTest();
+    const [s, words] = list[i];
+    run.label = s ? `残り${timeText(s)}：${words}` : '終了';
+    render();
+    let moved = false;
+    const go = () => {
+      if (moved || testRun !== run) return;
+      moved = true;
+      clearTimeout(run.timer);
+      run.timer = setTimeout(() => next(i + 1), 500);
+    };
+    run.timer = setTimeout(go, 5000);  // 読み終わりの通知が来ない場合の保険
+    run.voice = speak(words);
+    if (run.voice) run.voice.onend = run.voice.onerror = go;
+  };
+  next(0);
+}
+function endTest(){
+  if (!testRun) return;
+  clearTimeout(testRun.timer);
+  testRun = null;
+  cancelSpeech();
+  render();
+}
+$('test').onclick = () => testRun ? endTest() : startTest();
 
 /* ---------- タイマー ---------- */
 // 終了時刻との差で計算するので、処理が遅れてもずれない
@@ -167,7 +277,7 @@ function tick(){
   lastSec = s;
   save();
   const words = cue(s);
-  if (words) speak(words);
+  if (words) speak(words, true);
 }
 function halt(next){
   clearInterval(timer);
@@ -175,6 +285,7 @@ function halt(next){
 }
 function play(){
   if (state === 'running') return;
+  endTest();
   if (state !== 'paused') { remaining = total; lastSec = total / 1000; speak('始めてください'); }
   endAt = Date.now() + remaining;
   state = 'running';
@@ -187,29 +298,40 @@ function pause(){
   if (state !== 'running') return;
   remaining = Math.max(0, endAt - Date.now());
   if (remaining === 0) return finish();
-  halt('paused'); render(); save();
+  halt('paused'); cancelSpeech(); render(); save();
 }
-function stop(){ halt('stopped'); remaining = 0; cancelSpeech(); render(); save(); }
-function reset(){ halt('ready'); remaining = total; cancelSpeech(); render(); save(); }
-function finish(){ halt('done'); remaining = 0; render(); save(); speak('終了です'); }
+function stop(){ endTest(); halt('stopped'); remaining = 0; cancelSpeech(); render(); save(); }
+function reset(){ endTest(); halt('ready'); remaining = total; cancelSpeech(); render(); save(); }
+function finish(){ halt('done'); remaining = 0; render(); save(); speak('終了です', true); }
+
+// お知らせは、テイスティング時間より短いものだけを選べるようにする
+// 選べなくなった場合は近い時間に切り替え、時間を戻すと元の選択に戻る
+function fillCueMin(){
+  const want = store.get('cueLeft') ?? (store.get('cueMin') === 'custom' ? 'custom' : '1');
+  const list = [1, 2, 3, 4, 5, 6, 10].filter(m => m < Number($('min').value));
+  $('cueMin').replaceChildren(new Option('なし', '0'), ...list.map(m => new Option(`${m}分ごと`, m)), new Option('その他', 'custom'));
+  $('cueMin').value = want === 'custom' || want === '0' ? want : String(list.filter(m => m <= Number(want)).pop() ?? 0);
+}
 
 function setTime(){
   const m = Number($('min').value);
   total = m * 60000;
   store.set('min2', m);
+  fillCueMin();
   reset();
 }
 
 /* ---------- 音声 ---------- */
 const synth = window.speechSynthesis;
-function speak(text){
+function speak(text, wait){
   if (!synth) return;
-  if (synth.speaking || synth.pending) synth.cancel();
+  if (!wait && (synth.speaking || synth.pending)) synth.cancel();
   const u = new SpeechSynthesisUtterance(text);
   u.lang = 'ja-JP';
   synth.speak(u);
+  return u;
 }
-function cancelSpeech(){ if (synth && synth.speaking) synth.cancel(); }
+function cancelSpeech(){ if (synth && (synth.speaking || synth.pending)) synth.cancel(); }
 /* ---------- 画面のスリープ防止 ---------- */
 // アプリを表示している間はずっと有効にする。外れたら取り直す
 let lock = null, pending = false;
@@ -266,7 +388,11 @@ const pickers = ['min', 'cueMin', 'cueSec'].map(id => {
   select.after(button);
   button.onclick = () => {
     $('sheetTitle').textContent = label.textContent;
+    $('sheetList').classList.remove('times');
+    $('sheetClear').hidden = true;
+    $('sheetClose').textContent = '閉じる';
     $('sheetList').classList.toggle('many', select.options.length > 12);
+    $('sheetList').classList.toggle('two', select.options.length > 6 && select.options.length <= 12);
     $('sheetList').replaceChildren(...[...select.options].map(o => {
       const b = document.createElement('button');
       b.textContent = o.text;
@@ -293,10 +419,9 @@ $('pause').onclick = () => state === 'paused' ? play() : pause();
 $('stop').onclick = stop;
 $('reset').onclick = reset;
 $('min').onchange = setTime;
-for (const id of ['cueMin', 'cueSec']) $(id).onchange = () => store.set(id === 'cueSec' ? 'cueSec2' : id, $(id).value);
+for (const id of ['cueMin', 'cueSec']) $(id).onchange = () => { endTest(); store.set(id === 'cueSec' ? 'cueSec2' : 'cueLeft', $(id).value); };
 for (let m = 1; m <= 30; m++) $('min').add(new Option(m + '分', m));
 $('min').value = Math.min(30, Math.max(1, Math.round(Number(store.get('min2')) || 3)));
-$('cueMin').value = store.get('cueMin') ?? '1';
 $('cueSec').value = store.get('cueSec2') ?? '30';
 let saved = null;
 try { saved = JSON.parse(store.get('run')); } catch {}
